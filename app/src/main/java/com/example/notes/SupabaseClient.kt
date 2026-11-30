@@ -12,7 +12,6 @@ object Supabase {
             supabaseUrl = "https://xmefplrdnhhwfndiexaf.supabase.co",
             supabaseKey = "sb_publishable_BmyW7m3Jeh6-r7hyfm5QzQ_SU4DbJN2"
         ) {
-            // Подключаем модули:
             install(Postgrest)
             install(Auth)
         }

@@ -1,89 +1,76 @@
 package com.example.notes
 
-import androidx.lifecycle.ViewModel
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.work.Constraints
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
 import io.github.jan.supabase.auth.auth
-import io.github.jan.supabase.postgrest.from
-import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 
-class NotesViewModel : ViewModel() {
+class NotesViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val _notes = MutableStateFlow<List<Note>>(emptyList())
-    val notes: StateFlow<List<Note>> = _notes
+    private val db = AppDatabase.getDatabase(application)
+    private val dao = db.noteDao()
 
-    private val _isLoading = MutableStateFlow(false)
-    val isLoading: StateFlow<Boolean> = _isLoading
+    val notes: StateFlow<List<Note>> = dao.getAllNotes()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
 
     init {
-        loadNotes()
-    }
-
-    fun loadNotes() {
-        viewModelScope.launch {
-            _isLoading.value = true
-            try {
-                val userId = Supabase.client.auth.currentUserOrNull()?.id
-
-                val fetchedNotes = Supabase.client.from("notes")
-                    .select {
-                        filter {
-                            eq("user_id", userId ?: "")
-                            eq("is_deleted", false)
-                        }
-                    }
-                    .decodeList<Note>()
-
-                _notes.value = fetchedNotes
-            } catch (e: Exception) {
-                println("Ошибка загрузки: ${e.message}")
-            } finally {
-                _isLoading.value = false
-            }
-        }
+        scheduleSync()
     }
 
     fun addNote(title: String, content: String, category: String) {
         viewModelScope.launch {
-            try {
-                val userId = Supabase.client.auth.currentUserOrNull()?.id
+            val userId = Supabase.client.auth.currentUserOrNull()?.id
 
-                val newNote = Note(
-                    title = title,
-                    content = content,
-                    category = category,
-                    userId = userId
-                )
+            val newNote = Note(
+                title = title,
+                content = content,
+                category = category,
+                userId = userId,
+                updatedAt = getCurrentIsoTime(),
+                isSynced = false
+            )
 
-                Supabase.client.from("notes").insert(newNote)
-                loadNotes()
-            } catch (e: Exception) {
-                println("Ошибка добавления: ${e.message}")
-            }
+            dao.saveNote(newNote)
+            scheduleSync()
         }
     }
 
     fun deleteNote(noteId: String) {
         viewModelScope.launch {
-            try {
-                // Удаляем заметку из Supabase по её ID
-                Supabase.client.from("notes").delete {
-                    filter {
-                        eq("id", noteId)
-                    }
-                }
-                loadNotes() // Обновляем список
-            } catch (e: Exception) {
-                println("Ошибка удаления: ${e.message}")
-            }
+            dao.markAsDeleted(noteId, getCurrentIsoTime())
+            scheduleSync()
         }
+    }
+
+    private fun scheduleSync() {
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .build()
+
+        val syncRequest = OneTimeWorkRequestBuilder<SyncWorker>()
+            .setConstraints(constraints)
+            .build()
+
+        WorkManager.getInstance(getApplication())
+            .enqueue(syncRequest)
     }
 
     fun getNotesAsJson(): String {
         return try {
-            Json.encodeToString(_notes.value)
+            Json.encodeToString(notes.value)
         } catch (e: Exception) {
             "[]"
         }
