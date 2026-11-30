@@ -7,6 +7,7 @@ import io.github.jan.supabase.postgrest.from
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
 
 class NotesViewModel : ViewModel() {
 
@@ -77,6 +78,14 @@ class NotesViewModel : ViewModel() {
             } catch (e: Exception) {
                 println("Ошибка удаления: ${e.message}")
             }
+        }
+    }
+
+    fun getNotesAsJson(): String {
+        return try {
+            Json.encodeToString(_notes.value)
+        } catch (e: Exception) {
+            "[]"
         }
     }
 }

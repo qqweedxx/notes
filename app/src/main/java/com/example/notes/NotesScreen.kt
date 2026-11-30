@@ -1,16 +1,19 @@
 package com.example.notes
 
-
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 
@@ -21,18 +24,38 @@ fun NotesScreen(viewModel: NotesViewModel = viewModel()) {
     val isLoading by viewModel.isLoading.collectAsState()
 
     var showAddDialog by remember { mutableStateOf(false) }
-    var searchQuery by remember { mutableStateOf("") } // <-- Переменная для поиска
+    var searchQuery by remember { mutableStateOf("") }
 
-    // Фильтруем заметки по поиску (по заголовку или тексту)
+    val context = LocalContext.current
+
+    // 1. Фильтрация заметок для поиска (находится на верхнем уровне функции)
     val filteredNotes = notes.filter {
         it.title.contains(searchQuery, ignoreCase = true) ||
                 it.content.contains(searchQuery, ignoreCase = true)
+    }
+
+    // 2. Логика резервного копирования (экспорт в JSON)
+    val backupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            val jsonString = viewModel.getNotesAsJson()
+            context.contentResolver.openOutputStream(uri)?.use { outputStream ->
+                outputStream.write(jsonString.toByteArray())
+            }
+        }
     }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text("Мои заметки") },
+                actions = {
+                    // Кнопка бэкапа
+                    IconButton(onClick = { backupLauncher.launch("notes_backup.json") }) {
+                        Icon(Icons.Default.Save, contentDescription = "Сделать бэкап")
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.primaryContainer
                 )
@@ -45,6 +68,7 @@ fun NotesScreen(viewModel: NotesViewModel = viewModel()) {
         }
     ) { paddingValues ->
         Column(modifier = Modifier.padding(paddingValues)) {
+
             // Поле поиска
             OutlinedTextField(
                 value = searchQuery,
@@ -56,6 +80,7 @@ fun NotesScreen(viewModel: NotesViewModel = viewModel()) {
                 singleLine = true
             )
 
+            // Список заметок
             if (isLoading) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
@@ -75,9 +100,7 @@ fun NotesScreen(viewModel: NotesViewModel = viewModel()) {
                                 modifier = Modifier.padding(16.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                // Текст заметки
                                 Column(modifier = Modifier.weight(1f)) {
-                                    // Выводим категорию мелким шрифтом цветом темы
                                     Text(
                                         text = note.category,
                                         style = MaterialTheme.typography.labelSmall,
@@ -90,7 +113,6 @@ fun NotesScreen(viewModel: NotesViewModel = viewModel()) {
                                         Text(text = note.content, style = MaterialTheme.typography.bodyMedium)
                                     }
                                 }
-                                // Кнопка удаления
                                 IconButton(onClick = {
                                     note.id?.let { viewModel.deleteNote(it) }
                                 }) {
@@ -108,14 +130,13 @@ fun NotesScreen(viewModel: NotesViewModel = viewModel()) {
         }
     }
 
-    // Диалоговое окно добавления (оставляем без изменений, оно ниже в файле)
+    // Диалоговое окно добавления заметки
     if (showAddDialog) {
         var title by remember { mutableStateOf("") }
         var content by remember { mutableStateOf("") }
 
-        // Состояние для выбранной категории
         var selectedCategory by remember { mutableStateOf("Личное") }
-        val categories = listOf("Личное", "Работа", "Учеба", "Идеи")
+        val defaultCategories = listOf("Личное", "Работа", "Учеба", "Идеи")
 
         AlertDialog(
             onDismissRequest = { showAddDialog = false },
@@ -135,17 +156,22 @@ fun NotesScreen(viewModel: NotesViewModel = viewModel()) {
                         label = { Text("Текст заметки") },
                         modifier = Modifier.fillMaxWidth()
                     )
-
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text("Категория:", style = MaterialTheme.typography.bodyMedium)
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    // Ряд с кнопками-тегами
-                    Row(
+                    // Поле для ввода своей категории
+                    OutlinedTextField(
+                        value = selectedCategory,
+                        onValueChange = { selectedCategory = it },
+                        label = { Text("Категория / Тег") },
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        categories.take(2).forEach { cat -> // Берем первые 2, чтобы влезли в экран
+                        singleLine = true
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    // Быстрые кнопки-теги
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        defaultCategories.take(2).forEach { cat ->
                             FilterChip(
                                 selected = selectedCategory == cat,
                                 onClick = { selectedCategory = cat },
@@ -153,12 +179,8 @@ fun NotesScreen(viewModel: NotesViewModel = viewModel()) {
                             )
                         }
                     }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        categories.drop(2).forEach { cat -> // Берем остальные 2
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        defaultCategories.drop(2).forEach { cat ->
                             FilterChip(
                                 selected = selectedCategory == cat,
                                 onClick = { selectedCategory = cat },
@@ -171,7 +193,6 @@ fun NotesScreen(viewModel: NotesViewModel = viewModel()) {
             confirmButton = {
                 TextButton(onClick = {
                     if (title.isNotBlank()) {
-                        println("UI: Отправляю в ViewModel категорию -> $selectedCategory") // <-- ДОБАВИТЬ
                         viewModel.addNote(title, content, selectedCategory)
                         showAddDialog = false
                     }
